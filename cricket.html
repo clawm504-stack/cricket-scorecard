@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Cricket Scorecard</title>
+<style>
+body{font-family:Arial;background:#ececec;padding:20px}
+.card{background:#fff;padding:20px;border-radius:8px;max-width:900px;margin:auto}
+.hidden{display:none}
+input,select,button{padding:6px;margin:4px;width:100%}
+.row{display:flex;gap:6px}
+.row button{flex:1}
+button{cursor:pointer}
+.green{background:#27ae60;color:#fff;border:none}
+.red{background:#c0392b;color:#fff;border:none}
+.gray{background:#7f8c8d;color:#fff;border:none}
+.blue{background:#2980b9;color:#fff;border:none}
+h2,h3{margin-top:0}
+.small{font-size:14px;color:#555}
+table{width:100%;border-collapse:collapse;margin-top:10px}
+td,th{border:1px solid #ccc;padding:6px;text-align:center}
+</style>
+</head>
+<body>
+
+<!-- SETUP -->
+<div class="card" id="setup">
+<h2>Match Setup</h2>
+<input id="teamA" placeholder="Team A Name">
+<input id="playersA" type="number" placeholder="Team A Players">
+<input id="teamB" placeholder="Team B Name">
+<input id="playersB" type="number" placeholder="Team B Players">
+<input id="maxOvers" type="number" placeholder="Overs">
+<select id="toss">
+<option value="">Who won toss?</option>
+<option value="A">Team A</option>
+<option value="B">Team B</option>
+</select>
+<select id="decision">
+<option value="">Bat or Bowl?</option>
+<option>Bat</option>
+<option>Bowl</option>
+</select>
+<button class="green" onclick="goPlayers()">Next</button>
+</div>
+
+<!-- PLAYER ENTRY -->
+<div class="card hidden" id="players">
+<h2>Enter Players</h2>
+<div id="playerInputs"></div>
+<button class="green" onclick="startMatch()">Start Match</button>
+</div>
+
+<!-- LIVE -->
+<div class="card hidden" id="live">
+<h2 id="liveTitle"></h2>
+<div id="scoreBox"></div>
+
+<input id="bowler" placeholder="Bowler Name (must change every over)">
+
+<div class="row">
+<button onclick="run(0)">0</button>
+<button onclick="run(1)">1</button>
+<button onclick="run(2)">2</button>
+<button onclick="run(3)">3</button>
+<button onclick="run(4)">4</button>
+<button onclick="run(6)">6</button>
+</div>
+
+<div class="row">
+<button onclick="extra('wd')" class="gray">Wide</button>
+<button onclick="extra('nb')" class="gray">No Ball</button>
+<button onclick="extra('b')" class="gray">Bye</button>
+<button onclick="extra('lb')" class="gray">Leg Bye</button>
+</div>
+
+<div class="row">
+<button onclick="wicket()" class="red">Wicket</button>
+<button onclick="undo()" class="gray">Undo</button>
+</div>
+
+<div class="small" id="info"></div>
+</div>
+
+<!-- RESULT -->
+<div class="card hidden" id="result">
+<h2>Match Result</h2>
+
+<h3 id="resultSummary"></h3>
+
+<div class="row">
+<button class="blue" onclick="toggleScorecard()">View Scorecard</button>
+<button class="green" onclick="location.reload()">New Match</button>
+</div>
+
+<div id="scorecard" class="hidden"></div>
+</div>
+
+<script>
+let teams={}, innings=1, batting, bowling;
+let striker, nonStriker, nextBatter;
+let runs=0,wickets=0,balls=0,overs=0,target=0;
+let maxOversMatch;
+let batStats={}, history=[], inningsStats=[];
+let mustChangeBowler=false, lastBowler="";
+
+function goPlayers(){
+ if(!teamA.value||!teamB.value||!playersA.value||!playersB.value||!maxOvers.value||!toss.value||!decision.value)
+  return alert("Fill all match details");
+
+ teams.A={name:teamA.value,count:+playersA.value,list:[]};
+ teams.B={name:teamB.value,count:+playersB.value,list:[]};
+ maxOversMatch=+maxOvers.value;
+
+ playerInputs.innerHTML=`<h3>${teams.A.name}</h3>`;
+ for(let i=0;i<teams.A.count;i++)
+  playerInputs.innerHTML+=`<input id="A${i}" placeholder="Player ${i+1}">`;
+
+ playerInputs.innerHTML+=`<h3>${teams.B.name}</h3>`;
+ for(let i=0;i<teams.B.count;i++)
+  playerInputs.innerHTML+=`<input id="B${i}" placeholder="Player ${i+1}">`;
+
+ setup.classList.add("hidden");
+ players.classList.remove("hidden");
+}
+
+function startMatch(){
+ teams.A.list=[]; teams.B.list=[];
+ for(let i=0;i<teams.A.count;i++){
+  let v=document.getElementById("A"+i).value;
+  if(!v)return alert("Enter all names");
+  teams.A.list.push(v);
+ }
+ for(let i=0;i<teams.B.count;i++){
+  let v=document.getElementById("B"+i).value;
+  if(!v)return alert("Enter all names");
+  teams.B.list.push(v);
+ }
+
+ let batKey=(toss.value==="A"&&decision.value==="Bat")||(toss.value==="B"&&decision.value==="Bowl")?"A":"B";
+ batting=teams[batKey];
+ bowling=teams[batKey==="A"?"B":"A"];
+
+ initInnings();
+ players.classList.add("hidden");
+ live.classList.remove("hidden");
+}
+
+function initInnings(){
+ runs=0;wickets=0;balls=0;overs=0;
+ striker=batting.list[0];
+ nonStriker=batting.list[1]||null;
+ nextBatter=2;
+ batStats={};
+ history=[];
+ mustChangeBowler=false;
+ lastBowler="";
+ batting.list.forEach(p=>batStats[p]={r:0,b:0});
+ updateUI();
+}
+
+function updateUI(){
+ liveTitle.innerText=`${batting.name} Batting (Innings ${innings})`;
+ scoreBox.innerHTML=
+ `Score: ${runs}/${wickets}<br>
+ Overs: ${overs}.${balls}${innings===2?` | Target: ${target}`:""}<br>
+ Striker: ${striker} (${batStats[striker].r}/${batStats[striker].b})<br>
+ ${nonStriker?`Non-Striker: ${nonStriker}`:`<b>Last Man Standing</b>`}`;
+ info.innerText=mustChangeBowler?"Change bowler to continue":"";
+}
+
+function save(){history.push(JSON.stringify({runs,wickets,balls,overs,striker,nonStriker,nextBatter,batStats,mustChangeBowler,lastBowler}))}
+function restore(){if(!history.length)return;let s=JSON.parse(history.pop());Object.assign(window,s);batStats=s.batStats;updateUI()}
+
+function checkBowler(){
+ if(!bowler.value)return false;
+ if(mustChangeBowler && bowler.value===lastBowler){alert("Change bowler compulsory");return false;}
+ return true;
+}
+
+function legalBall(){
+ balls++;
+ if(balls===6){balls=0;overs++;mustChangeBowler=true;lastBowler=bowler.value;bowler.value="";}
+ if(overs===maxOversMatch) endInnings();
+}
+
+function run(r){
+ if(!checkBowler())return;
+ save(); mustChangeBowler=false;
+ runs+=r; batStats[striker].r+=r; batStats[striker].b++;
+ legalBall();
+ if(r%2 && nonStriker)[striker,nonStriker]=[nonStriker,striker];
+ if(innings===2 && runs>=target) endMatch();
+ updateUI();
+}
+
+function extra(t){
+ if(!checkBowler())return;
+ save(); mustChangeBowler=false;
+ runs++; if(t==="b"||t==="lb")legalBall();
+ updateUI();
+}
+
+function wicket(){
+ if(!checkBowler())return;
+ save(); mustChangeBowler=false;
+ wickets++; batStats[striker].b++; legalBall();
+ if(nextBatter < batting.count) striker=batting.list[nextBatter++];
+ else if(nonStriker){striker=nonStriker; nonStriker=null;}
+ else{endInnings(); return;}
+ updateUI();
+}
+
+function undo(){restore()}
+
+function endInnings(){
+ inningsStats.push({team:batting.name,stats:JSON.parse(JSON.stringify(batStats)),runs,wickets});
+ if(innings===1){target=runs+1; innings=2; [batting,bowling]=[bowling,batting]; initInnings();}
+ else endMatch();
+}
+
+function endMatch(){
+ live.classList.add("hidden");
+ result.classList.remove("hidden");
+
+ let t1=inningsStats[0], t2=inningsStats[1];
+ let text = t2.runs>=target
+  ? `${t2.team} won by ${batting.count-wickets-1} wickets`
+  : `${t1.team} won by ${target-1-t2.runs} runs`;
+
+ resultSummary.innerText=text;
+
+ let html="";
+ inningsStats.forEach(inn=>{
+  html+=`<h3>${inn.team} Innings</h3><table>
+  <tr><th>Player</th><th>Runs</th><th>Balls</th></tr>`;
+  for(let p in inn.stats){
+   let s=inn.stats[p];
+   html+=`<tr><td>${p}</td><td>${s.r}</td><td>${s.b}</td></tr>`;
+  }
+  html+=`</table><br>`;
+ });
+ scorecard.innerHTML=html;
+}
+
+function toggleScorecard(){
+ scorecard.classList.toggle("hidden");
+}
+</script>
+</body>
+</html>
